@@ -4,16 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>火树银花 · 星河非遗打铁花</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Long+Cang&family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@400;600;700&display=swap" rel="stylesheet" />
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23080b18'/%3E%3Ccircle cx='32' cy='32' r='14' fill='%23f8d47b'/%3E%3C/svg%3E" />
+  <script>
+    window.__IRON_BOOTED = false;
+    window.__SHOW_BOOT_ERR = function(msg) {
+      var sub = document.querySelector('#loading-curtain .loading-sub');
+      if (sub) {
+        sub.style.color = '#fca5a5';
+        sub.style.letterSpacing = '0.06em';
+        sub.style.padding = '0 20px';
+        sub.style.textAlign = 'center';
+        sub.textContent = '加载遇到问题：' + msg + '（请刷新或检查浏览器 WebGL2）';
       }
-    }
+    };
+    window.addEventListener('error', function(e) {
+      if (!window.__IRON_BOOTED) window.__SHOW_BOOT_ERR(e.message || '脚本加载失败');
+    });
+    window.addEventListener('unhandledrejection', function(e) {
+      if (!window.__IRON_BOOTED) window.__SHOW_BOOT_ERR((e.reason && e.reason.message) || String(e.reason || '异步错误'));
+    });
+    setTimeout(function() {
+      if (!window.__IRON_BOOTED) {
+        window.__SHOW_BOOT_ERR('3D 引擎加载超时，请刷新重试');
+      }
+    }, 10000);
   </script>
   <style>
     :root {
@@ -557,8 +571,116 @@
   </div>
 
   <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import * as THREE from './three.module.min.js';
+
+    // 内置零外部依赖 OrbitControls（完整支持桌面拖拽/滚轮 + 手机/车机单指旋转与双指捏合缩放）
+    class OrbitControls {
+      constructor(camera, domElement) {
+        this.camera = camera;
+        this.domElement = domElement;
+        this.target = new THREE.Vector3();
+        this.enableDamping = true;
+        this.dampingFactor = 0.06;
+        this.minDistance = 6;
+        this.maxDistance = 40;
+        this.minPolarAngle = 0.15;
+        this.maxPolarAngle = Math.PI * 0.54;
+        this.autoRotate = true;
+        this.autoRotateSpeed = 0.42;
+
+        this._spherical = new THREE.Spherical();
+        this._deltaTheta = 0;
+        this._deltaPhi = 0;
+        this._scale = 1;
+        this._pointers = new Map();
+        this._prevPinch = 0;
+        this._dragging = false;
+        this._lastX = 0;
+        this._lastY = 0;
+        this._offset = new THREE.Vector3();
+
+        this.domElement.style.touchAction = 'none';
+        this._bind();
+      }
+      _bind() {
+        const el = this.domElement;
+        el.addEventListener('pointerdown', e => {
+          this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (this._pointers.size === 1) {
+            this._dragging = true;
+            this._lastX = e.clientX;
+            this._lastY = e.clientY;
+          } else if (this._pointers.size === 2) {
+            this._dragging = false;
+            const pts = Array.from(this._pointers.values());
+            this._prevPinch = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          }
+        });
+        window.addEventListener('pointermove', e => {
+          if (!this._pointers.has(e.pointerId)) return;
+          this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (this._pointers.size === 1 && this._dragging) {
+            const dx = e.clientX - this._lastX;
+            const dy = e.clientY - this._lastY;
+            this._lastX = e.clientX;
+            this._lastY = e.clientY;
+            const h = Math.max(300, el.clientHeight || window.innerHeight);
+            this._deltaTheta -= (2 * Math.PI * dx) / h * 0.85;
+            this._deltaPhi -= (2 * Math.PI * dy) / h * 0.65;
+          } else if (this._pointers.size === 2) {
+            const pts = Array.from(this._pointers.values());
+            const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+            if (this._prevPinch > 0 && dist > 0) {
+              this._scale *= this._prevPinch / dist;
+            }
+            this._prevPinch = dist;
+          }
+        });
+        const endPtr = e => {
+          this._pointers.delete(e.pointerId);
+          if (this._pointers.size < 2) this._prevPinch = 0;
+          if (this._pointers.size === 1) {
+            const p = Array.from(this._pointers.values())[0];
+            this._lastX = p.x; this._lastY = p.y; this._dragging = true;
+          } else if (this._pointers.size === 0) {
+            this._dragging = false;
+          }
+        };
+        window.addEventListener('pointerup', endPtr);
+        window.addEventListener('pointercancel', endPtr);
+        el.addEventListener('wheel', e => {
+          e.preventDefault();
+          const factor = e.deltaY > 0 ? 1.07 : 0.935;
+          this._scale *= factor;
+        }, { passive: false });
+      }
+      update() {
+        this._offset.copy(this.camera.position).sub(this.target);
+        this._spherical.setFromVector3(this._offset);
+        if (this.autoRotate && !this._dragging && this._pointers.size === 0) {
+          this._spherical.theta -= (2 * Math.PI / 60 / 60) * this.autoRotateSpeed;
+        }
+        const damp = this.enableDamping ? this.dampingFactor * 2.2 : 1.0;
+        this._spherical.theta += this._deltaTheta * damp;
+        this._spherical.phi += this._deltaPhi * damp;
+        this._spherical.phi = Math.max(this.minPolarAngle, Math.min(this.maxPolarAngle, this._spherical.phi));
+        this._spherical.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this._spherical.radius * this._scale));
+        this._spherical.makeSafe();
+
+        this._offset.setFromSpherical(this._spherical);
+        this.camera.position.copy(this.target).add(this._offset);
+        this.camera.lookAt(this.target);
+
+        if (this.enableDamping) {
+          this._deltaTheta *= (1 - damp);
+          this._deltaPhi *= (1 - damp);
+        } else {
+          this._deltaTheta = 0;
+          this._deltaPhi = 0;
+        }
+        this._scale = 1;
+      }
+    }
 
     /* =========================================================================
        一、配置、5 套中国传统 HDR 色板、画质预设与 URL Hash 持久化
@@ -833,13 +955,19 @@
     }
 
     function loadCfg() {
+      const isCompactDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || window.innerWidth < 960;
+      let hasSavedQuality = false;
       try {
         const saved = JSON.parse(localStorage.getItem(STORE_CFG) || 'null');
-        if (saved) Object.assign(state.cfg, saved);
+        if (saved) {
+          if (saved.quality) hasSavedQuality = true;
+          Object.assign(state.cfg, saved);
+        }
       } catch {}
+      if (!hasSavedQuality && isCompactDevice) state.cfg.quality = 'low';
       const fromHash = decodeCfg(location.hash);
       if (fromHash) Object.assign(state.cfg, fromHash);
-      if (!QUALITY[state.cfg.quality]) state.cfg.quality = 'medium';
+      if (!QUALITY[state.cfg.quality]) state.cfg.quality = isCompactDevice ? 'low' : 'medium';
       state.cfg.themeIndex = ((state.cfg.themeIndex || 0) % PALETTES.length + PALETTES.length) % PALETTES.length;
     }
 
@@ -1064,10 +1192,28 @@
     controls.autoRotate = true;
     controls.autoRotateSpeed = 0.42;
 
-    // 选择最优浮点纹理格式
-    const rtType = (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'))
-      ? THREE.HalfFloatType
-      : THREE.UnsignedByteType;
+    // 实测手机/车机 GPU 是否真正支持 HalfFloat 离屏渲染，否则安全降级为 UnsignedByteType
+    function detectSafeRTType() {
+      try {
+        const gl = renderer.getContext();
+        const hasExt = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+        if (!hasExt) return THREE.UnsignedByteType;
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(fb);
+        gl.deleteTexture(tex);
+        return status === gl.FRAMEBUFFER_COMPLETE ? THREE.HalfFloatType : THREE.UnsignedByteType;
+      } catch {
+        return THREE.UnsignedByteType;
+      }
+    }
+    const rtType = detectSafeRTType();
 
     function createRT(w, h) {
       return new THREE.WebGLRenderTarget(Math.max(2, w), Math.max(2, h), {
@@ -1236,21 +1382,26 @@
     ];
 
     function buildDigitTexture() {
-      const data = new Float32Array(DIGIT_SAMPLES * DIGIT_PATHS.length * 4);
+      // 使用 100% 兼容手机/车机 GPU 的 RGBA8 纹理（16-bit 打包 X∈[-4,4], Y∈[0,12]，无需浮点纹理扩展）
+      const data = new Uint8Array(DIGIT_SAMPLES * DIGIT_PATHS.length * 4);
       const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       DIGIT_PATHS.forEach((d, row) => {
         pathEl.setAttribute('d', d);
         const total = pathEl.getTotalLength();
         for (let i = 0; i < DIGIT_SAMPLES; i++) {
           const pt = pathEl.getPointAtLength((total * i) / (DIGIT_SAMPLES - 1));
+          const xVal = pt.x * 0.062;
+          const yVal = -pt.y * 0.062 + 5.2;
+          const xn = Math.max(0, Math.min(65535, Math.round(((xVal + 4.0) / 8.0) * 65535)));
+          const yn = Math.max(0, Math.min(65535, Math.round((yVal / 12.0) * 65535)));
           const idx = (row * DIGIT_SAMPLES + i) * 4;
-          data[idx] = pt.x * 0.062;
-          data[idx + 1] = -pt.y * 0.062 + 5.2;
-          data[idx + 2] = 0;
-          data[idx + 3] = 1;
+          data[idx] = (xn >> 8) & 255;
+          data[idx + 1] = xn & 255;
+          data[idx + 2] = (yn >> 8) & 255;
+          data[idx + 3] = yn & 255;
         }
       });
-      const tex = new THREE.DataTexture(data, DIGIT_SAMPLES, DIGIT_PATHS.length, THREE.RGBAFormat, THREE.FloatType);
+      const tex = new THREE.DataTexture(data, DIGIT_SAMPLES, DIGIT_PATHS.length, THREE.RGBAFormat, THREE.UnsignedByteType);
       tex.minFilter = THREE.NearestFilter;
       tex.magFilter = THREE.NearestFilter;
       tex.needsUpdate = true;
@@ -1502,12 +1653,14 @@
           float digRow = clamp(floor(u_countdown + 0.5), 0.0, 2.0);
           float uCoord = fract(aPhase * 13.37 + aParam.x * 0.15915);
           vec4 digSample = texture(u_digits, vec2(uCoord, (digRow + 0.5) / 3.0));
+          float digX = (digSample.r * 255.0 * 256.0 + digSample.g * 255.0) / 65535.0 * 8.0 - 4.0;
+          float digY = (digSample.b * 255.0 * 256.0 + digSample.a * 255.0) / 65535.0 * 12.0;
           float jitter = (aPhase - 0.5) * 0.34;
           float depthJ = (fract(aPhase * 31.7) - 0.5) * 0.55;
           vec3 camFwd = normalize(cross(u_camUp, u_camRight));
           vec3 pDigit = vec3(0.0, 4.9, 0.0)
-            + u_camRight * (digSample.x + jitter)
-            + u_camUp * (digSample.y - 5.2 + (fract(aPhase * 17.3) - 0.5) * 0.32)
+            + u_camRight * (digX + jitter)
+            + u_camUp * (digY - 5.2 + (fract(aPhase * 17.3) - 0.5) * 0.32)
             + camFwd * depthJ;
           float morph = 1.0 - smoothstep(0.0, 1.0, u_countdownRestore);
           pFinal = mix(pTree, pDigit, morph);
@@ -3277,11 +3430,12 @@
       b.classList.toggle('active', b.dataset.quality === state.cfg.quality);
     });
     onResize();
+    window.__IRON_BOOTED = true;
     requestAnimationFrame(animate);
 
     setTimeout(() => {
       document.getElementById('loading-curtain').classList.add('fade-out');
-    }, 450);
+    }, 350);
   </script>
 </body>
 </html>
